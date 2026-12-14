@@ -28,6 +28,15 @@ const multer = require('multer');
 const { importIsolaInvoices, listIsolaInvoices, registerReception, addInvoiceNovelty } = require('../controllers/isolaInvoice.controllers');
 const router = express.Router();
 
+const isolaPdfUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 20 * 1024 * 1024 },
+  fileFilter: (req, file, callback) => {
+    if (file.mimetype === 'application/pdf') callback(null, true);
+    else callback(new Error('Solo se permiten archivos PDF.'));
+  },
+});
+
 router.use(express.json());
 
 const requireAdminDeleteKey = (req, res, next) => {
