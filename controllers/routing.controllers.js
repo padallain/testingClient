@@ -1393,6 +1393,21 @@ const updateStopDispatchStatus = async (req, res) => {
     assignment.status = calculateRouteStatus(assignment);
     await assignment.save();
 
+    if (dispatched) {
+      const dispatchedAt = stop.dispatchedAt || new Date();
+      stop.dispatchedAt = dispatchedAt;
+      const dispatchDay = dispatchedAt.toISOString().slice(0, 10);
+      await require('../models/isolaInvoice.model').updateMany(
+        { routeId: assignment._id, customerRif: { $regex: `^${String(clientId).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' } },
+        { $set: { dispatchedAt, dispatchDay } }
+      );
+    } else {
+      await require('../models/isolaInvoice.model').updateMany(
+        { routeId: assignment._id, customerRif: { $regex: `^${String(clientId).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' } },
+        { $set: { dispatchedAt: null, dispatchDay: '' } }
+      );
+    }
+
     res.status(200).json({
       message: "Stop updated successfully",
       route: assignment,

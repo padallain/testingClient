@@ -23,7 +23,27 @@ async function listIsolaInvoices(req, res) {
       clientNotFound: invoices.filter(invoice => invoice.associationStatus === 'client-not-found').length,
       routeNotFound: invoices.filter(invoice => invoice.associationStatus === 'route-not-found').length,
     };
-    return res.status(200).json({ summary, invoices });
+
+    const allInvoices = await listInvoices({ limit: 5000 });
+    const byDay = new Map();
+    for (const invoice of allInvoices) {
+      let sourceDate = null;
+      if (invoice.dispatchDay) sourceDate = new Date(`${invoice.dispatchDay}T12:00:00Z`);
+      else if (invoice.dispatchedAt) sourceDate = new Date(invoice.dispatchedAt);
+      else if (invoice.invoiceDate) sourceDate = new Date(invoice.invoiceDate);
+      if (!sourceDate || Number.isNaN(sourceDate.getTime())) continue;
+      const day = sourceDate.toISOString().slice(0, 10);
+      const current = byDay.get(day) || { day, count: 0, netAmount: 0, received: 0, novelties: 0, associated: 0 };
+      current.count += 1;
+      current.netAmount += Number(invoice.netAmount || 0);
+      if (invoice.receivedAt) current.received += 1;
+      current.novelties += Array.isArray(invoice.novelties) ? invoice.novelties.length : 0;
+      if (invoice.associationStatus === 'associated') current.associated += 1;
+      byDay.set(day, current);
+    }
+    const dailySummaries = [...byDay.values()].sort((a, b) => b.day.localeCompare(a.day));
+
+    return res.status(200).json({ summary, dailySummaries, invoices });
   } catch (error) {
     console.error('[isola-invoices] list failed', error);
     return res.status(500).json({ message: 'No se pudo consultar la facturación ISOLA.' });

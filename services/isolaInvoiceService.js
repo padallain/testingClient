@@ -112,6 +112,8 @@ function parseInvoiceBlock(block, pageNumber, sourceHash, sourceFile) {
     sourceHash,
     sourceFile,
     invoiceDate,
+    dispatchedAt: null,
+    dispatchDay: invoiceDate ? invoiceDate.toISOString().slice(0, 10) : '',
     noteNumber: noteMatch?.[1] || '',
     orderNumber: orderMatch?.[1] || `SIN-PEDIDO-${pageNumber}`,
     customerName,
@@ -173,6 +175,16 @@ async function associateInvoice(invoice) {
     return invoice;
   }
 
+  const matchingStop = matchingRoute.stops.find(stop =>
+    String(stop.clientId).toUpperCase() === String(client.id).toUpperCase() &&
+    (!client.sucursal || String(stop.sucursal || '').trim() === String(client.sucursal).trim())
+  );
+
+  if (matchingStop?.dispatchedAt) {
+    invoice.dispatchedAt = matchingStop.dispatchedAt;
+    invoice.dispatchDay = new Date(matchingStop.dispatchedAt).toISOString().slice(0, 10);
+  }
+
   invoice.routeId = matchingRoute._id;
   invoice.routeLabel = matchingRoute.routeLabel;
   invoice.associationStatus = 'associated';
@@ -215,7 +227,10 @@ async function listInvoices(filters = {}) {
   if (filters.date) {
     const start = new Date(`${filters.date}T00:00:00.000Z`);
     const end = new Date(`${filters.date}T23:59:59.999Z`);
-    query.invoiceDate = { $gte: start, $lte: end };
+    query.$or = [
+      { dispatchDay: filters.date },
+      { dispatchDay: '', invoiceDate: { $gte: start, $lte: end } },
+    ];
   }
   if (filters.associationStatus) query.associationStatus = filters.associationStatus;
   if (filters.customerRif) query.customerRif = new RegExp(filters.customerRif, 'i');

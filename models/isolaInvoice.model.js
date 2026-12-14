@@ -42,6 +42,8 @@ const isolaInvoiceSchema = new mongoose.Schema({
   receivedBy: { type: String, default: '', trim: true },
   dispatchDurationMinutes: { type: Number, default: null, min: 0 },
   novelties: { type: [noveltySchema], default: [] },
+  dispatchedAt: { type: Date, default: null, index: true },
+  dispatchDay: { type: String, default: '', trim: true, index: true },
 }, { timestamps: true });
 
 isolaInvoiceSchema.index({ sourceHash: 1, orderNumber: 1 }, { unique: true });
