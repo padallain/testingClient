@@ -14,6 +14,8 @@ const routeStopSchema = new mongoose.Schema(
     googleMapsLink: { type: String, required: true },
     dispatched: { type: Boolean, default: false },
     dispatchedAt: { type: Date, default: null },
+    receivedAt: { type: Date, default: null },
+    receivedBy: { type: String, default: '', trim: true },
   },
   { _id: false },
 );

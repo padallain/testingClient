@@ -26,6 +26,8 @@ function normalizeRouteStops(stops, orders = []) {
       const bothDispatched = Boolean(existing.dispatched) && Boolean(stop.dispatched);
       existing.dispatched = bothDispatched;
       existing.dispatchedAt = bothDispatched ? existing.dispatchedAt || stop.dispatchedAt || null : null;
+      existing.receivedAt = existing.receivedAt || stop.receivedAt || null;
+      existing.receivedBy = existing.receivedBy || stop.receivedBy || '';
     }
   }
   return [...unique.values()].map((stop, index) => ({ ...stop, order: index + 1 }));

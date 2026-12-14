@@ -1,5 +1,6 @@
 const mongoose = require("mongoose");
 const DailyCheck = require("../models/dailyCheck.model");
+const RouteAssignment = require("../models/routeAssignment.model");
 const User = require("../models/user.model");
 const { sendEmail } = require("./sendEmail");
 const DAILY_CHECK_TIMEZONE = process.env.DAILY_CHECK_TIMEZONE || "America/Caracas";
@@ -231,6 +232,86 @@ async function getDriversDailyCheckStatusForToday(referenceDate = new Date()) {
     .filter((driver) => driver.username || driver.email);
 }
 
+function buildDailyDriverPerformanceContent(driverPerformance) {
+  const normalizedPerformance = driverPerformance.map((driver) => ({
+    ...driver,
+    assignedRoutes: Number(driver?.assignedRoutes) || 0,
+    completedRoutes: Number(driver?.completedRoutes) || 0,
+    assignedStops: Number(driver?.assignedStops) || 0,
+    markedStops: Number(driver?.markedStops) || 0,
+    markedRate: Number(driver?.markedRate) || 0,
+    totalKg: Number(driver?.totalKg) || 0,
+  }));
+
+  const text = normalizedPerformance.length
+    ? normalizedPerformance.map((driver) => [
+      `${driver.displayName}`,
+      `  Rutas asignadas: ${driver.assignedRoutes}`,
+      `  Rutas completadas: ${driver.completedRoutes}`,
+      `  Clientes asignados: ${driver.assignedStops}`,
+      `  Clientes marcados: ${driver.markedStops}`,
+      `  Marcacion: ${driver.markedRate}%`,
+      `  Kilos asignados: ${driver.totalKg.toFixed(1)} kg`,
+    ].join("\n")).join("\n\n")
+    : "  No hay rutas registradas para este dia.";
+
+  const html = normalizedPerformance.length
+    ? `<table style="width:100%; border-collapse:collapse; margin-top:8px;"><thead><tr><th style="text-align:left;border-bottom:1px solid #d1d5db;padding:8px;">Chofer</th><th style="text-align:center;border-bottom:1px solid #d1d5db;padding:8px;">Rutas</th><th style="text-align:center;border-bottom:1px solid #d1d5db;padding:8px;">Clientes</th><th style="text-align:center;border-bottom:1px solid #d1d5db;padding:8px;">Marcados</th><th style="text-align:center;border-bottom:1px solid #d1d5db;padding:8px;">Tasa</th><th style="text-align:right;border-bottom:1px solid #d1d5db;padding:8px;">Kg</th></tr></thead><tbody>${normalizedPerformance.map((driver) => `<tr><td style="padding:8px;border-bottom:1px solid #e5e7eb;"><strong>${escapeHtml(driver.displayName)}</strong></td><td style="text-align:center;padding:8px;border-bottom:1px solid #e5e7eb;">${driver.completedRoutes}/${driver.assignedRoutes}</td><td style="text-align:center;padding:8px;border-bottom:1px solid #e5e7eb;">${driver.assignedStops}</td><td style="text-align:center;padding:8px;border-bottom:1px solid #e5e7eb;">${driver.markedStops}</td><td style="text-align:center;padding:8px;border-bottom:1px solid #e5e7eb;"><strong>${driver.markedRate}%</strong></td><td style="text-align:right;padding:8px;border-bottom:1px solid #e5e7eb;">${driver.totalKg.toFixed(1)}</td></tr>`).join("")}</tbody></table>`
+    : '<p style="margin:8px 0;">No hay rutas registradas para este dia.</p>';
+
+  return { text, html };
+}
+
+async function getDailyDriverPerformance(referenceDate = new Date()) {
+  if (mongoose.connection.readyState !== 1) {
+    throw new Error("DATABASE_UNAVAILABLE");
+  }
+
+  const { start, end } = getTodayDayRange(referenceDate);
+  const routes = await RouteAssignment.find({
+    createdAt: { $gte: start, $lte: end },
+  })
+    .select("driverId driverName routeLabel status totalWeight stops")
+    .lean();
+
+  const performanceByDriver = new Map();
+
+  routes.forEach((route) => {
+    const driverId = String(route?.driverId || "SIN_CHOFER").trim() || "SIN_CHOFER";
+    const driverName = String(route?.driverName || "").trim();
+    const stops = Array.isArray(route?.stops) ? route.stops : [];
+    const markedStops = stops.filter((stop) => stop?.dispatched).length;
+
+    const performance = performanceByDriver.get(driverId) || {
+      driverId,
+      displayName: driverName || driverId,
+      assignedRoutes: 0,
+      completedRoutes: 0,
+      assignedStops: 0,
+      markedStops: 0,
+      totalKg: 0,
+    };
+
+    performance.assignedRoutes += 1;
+    performance.completedRoutes += route?.status === "completed" ? 1 : 0;
+    performance.assignedStops += stops.length;
+    performance.markedStops += markedStops;
+    performance.totalKg += Number(route?.totalWeight) || 0;
+
+    performanceByDriver.set(driverId, performance);
+  });
+
+  return [...performanceByDriver.values()].map((performance) => ({
+    ...performance,
+    totalKg: Number(performance.totalKg.toFixed(1)),
+    markedRate: performance.assignedStops > 0
+      ? Math.round((performance.markedStops / performance.assignedStops) * 100)
+      : 0,
+  })).sort((left, right) => right.markedRate - left.markedRate
+    || right.completedRoutes - left.completedRoutes
+    || left.displayName.localeCompare(right.displayName));
+}
+
 async function sendMorningAdminReminderEmail() {
   try {
     const adminRecipients = await getAdminRecipients();
@@ -290,7 +371,10 @@ async function sendMorningAdminReminderEmail() {
 
 async function sendMissingDailyCheckReminderEmail(referenceDate = new Date()) {
   try {
-    const driverStatuses = await getDriversDailyCheckStatusForToday(referenceDate);
+    const [driverStatuses, dailyDriverPerformance] = await Promise.all([
+      getDriversDailyCheckStatusForToday(referenceDate),
+      getDailyDriverPerformance(referenceDate),
+    ]);
     const missingDrivers = driverStatuses.filter((driver) => driver.status === "pendiente");
 
     const adminRecipients = await getAdminRecipients();
@@ -301,26 +385,40 @@ async function sendMissingDailyCheckReminderEmail(referenceDate = new Date()) {
         reason: "no_admin_recipients",
         missingDrivers: missingDrivers.map((driver) => driver.displayName),
         drivers: driverStatuses,
+        dailyDriverPerformance,
       };
     }
 
-    const subject = "Reporte diario: chequeo de camiones";
+    const subject = "Reporte diario: chequeo y rendimiento de choferes";
     const reportContent = buildDailyCheckReportContent(driverStatuses);
+    const performanceContent = buildDailyDriverPerformanceContent(dailyDriverPerformance);
+
+    const completedRoutes = dailyDriverPerformance.reduce((sum, driver) => sum + driver.completedRoutes, 0);
+    const assignedRoutes = dailyDriverPerformance.reduce((sum, driver) => sum + driver.assignedRoutes, 0);
+    const assignedStops = dailyDriverPerformance.reduce((sum, driver) => sum + driver.assignedStops, 0);
+    const markedStops = dailyDriverPerformance.reduce((sum, driver) => sum + driver.markedStops, 0);
 
     const text = [
       "Reporte diario MakeRoute",
       "",
       `Fecha: ${referenceDate.toLocaleDateString("es-ES", { timeZone: DAILY_CHECK_TIMEZONE })}`,
       "",
+      "Resumen del dia:",
       `Choferes con reporte: ${driverStatuses.filter((driver) => driver.status === "reporte ok").length}/${driverStatuses.length}`,
-      "",
       `Choferes pendientes: ${missingDrivers.length}`,
+      `Rutas asignadas: ${assignedRoutes}`,
+      `Rutas completadas: ${completedRoutes}`,
+      `Clientes asignados: ${assignedStops}`,
+      `Clientes marcados: ${markedStops}`,
       "",
       missingDrivers.length
         ? `Pendientes: ${missingDrivers.map((driver) => driver.displayName).join(", ")}`
         : "Todos los choferes registraron el chequeo diario.",
       "",
-      "Detalle completo:",
+      "Rendimiento por chofer:",
+      performanceContent.text,
+      "",
+      "Detalle del chequeo diario:",
       reportContent.text,
       "",
       "Este mensaje fue enviado automaticamente por MakeRoute.",
@@ -330,9 +428,15 @@ async function sendMissingDailyCheckReminderEmail(referenceDate = new Date()) {
       <div style="font-family: Arial, sans-serif; color: #111827; line-height: 1.5;">
         <h2 style="margin-bottom: 10px;">Reporte diario MakeRoute</h2>
         <p><strong>Fecha:</strong> ${referenceDate.toLocaleDateString("es-ES", { timeZone: DAILY_CHECK_TIMEZONE })}</p>
+        <h3 style="margin: 18px 0 8px;">Resumen del dia</h3>
         <p><strong>Choferes con reporte:</strong> ${driverStatuses.filter((driver) => driver.status === "reporte ok").length}/${driverStatuses.length}</p>
         <p><strong>Choferes pendientes:</strong> ${missingDrivers.length}</p>
-        <p style="margin: 12px 0 8px;"><strong>Detalle:</strong></p>
+        <p><strong>Rutas asignadas/completadas:</strong> ${assignedRoutes}/${completedRoutes}</p>
+        <p><strong>Clientes asignados/marcados:</strong> ${assignedStops}/${markedStops}</p>
+        <p>${missingDrivers.length ? `<strong>Pendientes:</strong> ${escapeHtml(missingDrivers.map((driver) => driver.displayName).join(", "))}` : "Todos los choferes registraron el chequeo diario."}</p>
+        <h3 style="margin: 18px 0 8px;">Rendimiento por chofer</h3>
+        ${performanceContent.html}
+        <h3 style="margin: 18px 0 8px;">Detalle del chequeo diario</h3>
         ${reportContent.html}
         <p style="margin-top: 16px; color: #4b5563; font-size: 12px;">Este mensaje fue enviado automaticamente por MakeRoute.</p>
       </div>
@@ -342,13 +446,7 @@ async function sendMissingDailyCheckReminderEmail(referenceDate = new Date()) {
 
     for (const recipient of adminRecipients) {
       try {
-        await sendEmail({
-          to: recipient,
-          subject,
-          text,
-          html,
-        });
-
+        await sendEmail({ to: recipient, subject, text, html });
         results.push({ recipient, status: "sent" });
       } catch (error) {
         console.error("[dailyCheckReminder] Error sending daily report email:", error);
@@ -360,6 +458,7 @@ async function sendMissingDailyCheckReminderEmail(referenceDate = new Date()) {
       sent: results.some((result) => result.status === "sent"),
       pendingDrivers: missingDrivers.map((driver) => driver.displayName),
       drivers: driverStatuses,
+      dailyDriverPerformance,
       recipients: adminRecipients,
       results,
     };
@@ -415,4 +514,6 @@ module.exports = {
   sendMorningAdminReminderEmail,
   sendMissingDailyCheckReminderEmail,
   startDailyCheckReminderScheduler,
+  buildDailyDriverPerformanceContent,
+  getDailyDriverPerformance,
 };

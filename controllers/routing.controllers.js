@@ -25,6 +25,7 @@ const {
   buildRouteDispatchTotals,
   calculateRouteStatus,
 } = require("../services/routeStatus.service");
+const { buildDriverMarkingDeclines } = require("../services/driverMarkingTrend.service");
 
 const routeStopKey = routeStopIdentity;
 const resolveRouteStopKey = (stops, rawStop) => {
@@ -54,6 +55,8 @@ const buildAssignmentStops = (routeStops) => routeStops.map((client, index) => (
   googleMapsLink: client.googleMapsLink,
   dispatched: false,
   dispatchedAt: null,
+  receivedAt: null,
+  receivedBy: '',
 }));
 
 async function orderStopsFromPriority(stops, priority, recalculate = false) {
@@ -92,6 +95,8 @@ const mergeStopProgress = (stops, progressSourceStops) => {
       order: index + 1,
       dispatched: progress ? progress.dispatched : Boolean(stop?.dispatched),
       dispatchedAt: progress ? progress.dispatchedAt : stop?.dispatchedAt || null,
+      receivedAt: progress ? progress.receivedAt : stop?.receivedAt || null,
+      receivedBy: progress ? progress.receivedBy : stop?.receivedBy || '',
     };
   });
 };
@@ -822,7 +827,7 @@ const makeRoute = async (req, res) => {
       loadGuide.totalAmount = loadGuide.orders.reduce((sum, order) => sum + Math.round(order.total * 100), 0) / 100;
     }
     const uniqueIds = uniqueStops.map((stop) => stop.clientId);
-    const explicitRouteOrder = preserveRouteOrder
+    const explicitRouteOrder = preserveRoute
       ? uniqueStops.map(({ clientId, sucursal }) => {
         const match = clients.find((client) =>
           String(client.id) === String(clientId)
@@ -1214,7 +1219,8 @@ const getRouteDispatchStatusDetail = async (req, res) => {
 const getDriverPerformanceAnalytics = async (req, res) => {
   try {
     const { selectedMonth, rangeStart, rangeEnd } = createMonthDateRange(req.query?.month);
-    const historyRangeStart = new Date(rangeStart.getFullYear(), rangeStart.getMonth() - 5, 1);
+    const previousMonthStart = new Date(rangeStart.getFullYear(), rangeStart.getMonth() - 1, 1);
+    const historyRangeStart = new Date(rangeStart.getFullYear(), rangeStart.getMonth() - 6, 1);
 
     const routes = await RouteAssignment.find({
       createdAt: {
@@ -1230,6 +1236,11 @@ const getDriverPerformanceAnalytics = async (req, res) => {
 
       return routeDate && routeDate >= rangeStart && routeDate < rangeEnd;
     });
+    const previousMonthRoutes = routes.filter((route) => {
+      const routeDate = route?.createdAt ? new Date(route.createdAt) : null;
+
+      return routeDate && routeDate >= previousMonthStart && routeDate < rangeStart;
+    });
 
     const issueReports = await DispatchIssueReport.find({
       createdAt: {
@@ -1239,6 +1250,7 @@ const getDriverPerformanceAnalytics = async (req, res) => {
     }).lean();
     const issueSummaryByDriver = buildIssueSummaryByDriver(issueReports);
     const drivers = summarizeDriverAnalytics(currentMonthRoutes, issueSummaryByDriver);
+    const markingDeclines = buildDriverMarkingDeclines(previousMonthRoutes, currentMonthRoutes);
     const overview = buildAnalyticsOverview(drivers, currentMonthRoutes.length);
     const monthlyHistory = buildMonthlyAnalyticsHistory(routes, rangeStart);
 
@@ -1251,6 +1263,11 @@ const getDriverPerformanceAnalytics = async (req, res) => {
       },
       overview,
       drivers,
+      markingComparison: {
+        previousPeriodLabel: buildAnalyticsMonthLabel(previousMonthStart),
+        currentPeriodLabel: buildAnalyticsMonthLabel(rangeStart),
+      },
+      markingDeclines,
       monthlyHistory,
       topDriver: drivers[0] || null,
     });
@@ -1348,6 +1365,7 @@ const updateStopDispatchStatus = async (req, res) => {
   try {
     const { routeId, clientId } = req.params;
     const dispatched = Boolean(req.body?.dispatched);
+    const received = req.body?.received;
 
     const assignment = await RouteAssignment.findById(routeId);
 
@@ -1367,7 +1385,11 @@ const updateStopDispatchStatus = async (req, res) => {
     }
 
     stop.dispatched = dispatched;
-    stop.dispatchedAt = dispatched ? new Date() : null;
+    stop.dispatchedAt = dispatched ? (stop.dispatchedAt || new Date()) : null;
+    if (typeof received === 'boolean') {
+      stop.receivedAt = received ? (stop.receivedAt || new Date()) : null;
+      stop.receivedBy = received ? String(req.user?.username || '').trim() : '';
+    }
     assignment.status = calculateRouteStatus(assignment);
     await assignment.save();
 
@@ -1476,6 +1498,8 @@ const addStopToDriverRoute = async (req, res) => {
       googleMapsLink: `https://www.google.com/maps?q=${selectedClient.location.latitude},${selectedClient.location.longitude}`,
       dispatched: false,
       dispatchedAt: null,
+      receivedAt: null,
+      receivedBy: '',
     };
 
     const nextStops = [...currentStops];
@@ -1693,7 +1717,7 @@ const reoptimizeDriverRoute = async (req, res) => {
       message: "Route re-optimized successfully",
       route: assignment,
     });
-  } catch (err) {
+   } catch (err) {
     console.log("Error recalculando ruta optima del chofer:", err);
     return res.status(500).json({ message: "Error re-optimizing driver route" });
   }
@@ -1701,7 +1725,7 @@ const reoptimizeDriverRoute = async (req, res) => {
 
 const previewDriverRouteCustomization = async (req, res) => {
   try {
-    const { routeId } = req.params;
+       const { routeId } = req.params;
     const submittedStops = Array.isArray(req.body?.stops) ? req.body.stops : [];
 
     if (!routeId) {

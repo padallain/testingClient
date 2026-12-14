@@ -24,6 +24,8 @@ const {
 const { sendMissingDailyCheckReminderEmail } = require('../services/dailyCheckReminderService');
 const despachoRoutes = require('./despacho.routes');
 const addressCorrection = require('../controllers/clientAddressCorrection.controllers');
+const multer = require('multer');
+const { importIsolaInvoices, listIsolaInvoices, registerReception, addInvoiceNovelty } = require('../controllers/isolaInvoice.controllers');
 const router = express.Router();
 
 router.use(express.json());
@@ -165,6 +167,10 @@ router.use(authMiddleware);
 
 router.use('/transport-kpis', require('./transport.routes'));
 router.use('/dispatch-companies', require('./dispatchCompany.routes'));
+router.post('/isola-invoices/import', requireAdminRole, isolaPdfUpload.single('pdf'), importIsolaInvoices);
+router.get('/isola-invoices', requireAdminRole, listIsolaInvoices);
+router.patch('/isola-invoices/:invoiceId/reception', requireAdminRole, registerReception);
+router.post('/isola-invoices/:invoiceId/novelties', requireAdminRole, addInvoiceNovelty);
 
 router.post('/internal/admin/notifications/whatsapp-test', requireAdminRole, sendTestWhatsAppByAdmin);
 router.post('/internal/admin/notifications/reminder-whatsapp', requireAdminRole, sendReminderWhatsAppByAdmin);
