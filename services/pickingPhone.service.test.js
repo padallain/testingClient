@@ -123,3 +123,21 @@ test('Supervisor busca literalmente y puede paginar todos los registros', async 
     assert.equal((await request('/reports?from=invalid', 'supervisor_picking')).status, 400);
   });
 });
+
+test('Usuarios Admin guarda y devuelve el rol supervisor de picking', async context => {
+  const User = require('../models/user.model');
+  const { updateUserRoleByAdmin, approveUserByAdmin } = require('../controllers/auth.controllers');
+  const user = { _id: '507f1f77bcf86cd799439011', username: 'Supervisor', role: 'almacenista', save: async () => {
+    assert.ok(User.schema.path('role').enumValues.includes(user.role));
+  } };
+  context.mock.method(User, 'findById', async () => user);
+  let status;
+  let result;
+  const response = { status: value => { status = value; return response; }, json: value => { result = value; } };
+  await updateUserRoleByAdmin({ params: { userId: user._id }, body: { role: 'supervisor_picking' } }, response);
+  assert.equal(status, 200);
+  assert.equal(result.user.role, 'supervisor_picking');
+  await approveUserByAdmin({ params: { userId: user._id }, body: { role: 'supervisor_picking', isApproved: true }, user: { id: 'admin', username: 'Admin' } }, response);
+  assert.equal(status, 200);
+  assert.equal(result.user.role, 'supervisor_picking');
+});
