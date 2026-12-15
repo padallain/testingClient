@@ -37,6 +37,8 @@ const normalizePhoneNumber = (value) => {
 const normalizeRole = (value) => {
   const normalizedValue = String(value || "").trim().toLowerCase();
 
+  if (normalizedValue === 'supervisor_picking') return 'supervisor_picking';
+
   if (normalizedValue === ADMIN_ROLE) {
     return ADMIN_ROLE;
   }

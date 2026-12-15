@@ -1,0 +1,125 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { validatePickingDetails, canReleasePhone, canSupervise } = require('./pickingPhone.service');
+
+test('Normaliza el ID y exige zona y metodo de picking', () => {
+  assert.deepEqual(validatePickingDetails({ idPicking: ' pk-01 ', zonaPicking: ' Norte ', metodoPicking: 'Por zona' }),
+    { idPicking: 'PK-01', zonaPicking: 'Norte', metodoPicking: 'Por zona' });
+  assert.throws(() => validatePickingDetails({ idPicking: 'PK-01' }), { status: 400 });
+});
+
+test('Solo titular, supervisor o administrador pueden devolver un telefono', () => {
+  const assignment = { userId: 'picker-1' };
+  assert.equal(canReleasePhone({ id: 'picker-1', role: 'almacenista' }, assignment), true);
+  assert.equal(canReleasePhone({ id: 'picker-2', role: 'almacenista' }, assignment), false);
+  assert.equal(canReleasePhone({ id: 'sup', role: 'supervisor_picking' }, assignment), true);
+  assert.equal(canSupervise({ role: 'chofer' }), false);
+});
+
+const express = require('express');
+const Phone = require('../models/pickingPhoneAssignment.model');
+const PickingReport = require('../models/pickingReport.model');
+const User = require('../models/user.model');
+const router = require('../routes/pickingSupervision.routes');
+const { createPickingReport } = require('../controllers/picking.controllers');
+const pickerId = '507f1f77bcf86cd799439011';
+const assignmentId = '507f1f77bcf86cd799439012';
+
+async function withApi(action) {
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    req.user = { id: pickerId, username: 'Picker', role: req.headers['x-role'] || 'almacenista' };
+    next();
+  });
+  app.post('/register', createPickingReport);
+  app.use(router);
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  const request = (path, role = 'almacenista', method = 'GET', body) => fetch(`http://127.0.0.1:${server.address().port}${path}`, {
+    method, headers: { 'Content-Type': 'application/json', 'x-role': role }, body: body ? JSON.stringify(body) : undefined,
+  });
+  try { await action(request); }
+  finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+}
+
+test('API bloquea consulta global y asignacion a pickeadores', async () => {
+  await withApi(async request => {
+    assert.equal((await request('/reports')).status, 403);
+    assert.equal((await request('/phones', 'almacenista', 'POST', {})).status, 403);
+  });
+});
+
+test('No se registra picking sin telefono y se guarda el equipo asignado', async context => {
+  let phone = null;
+  context.mock.method(Phone, 'findOne', () => ({ lean: async () => phone }));
+  context.mock.method(PickingReport, 'findOne', async () => null);
+  context.mock.method(PickingReport, 'create', async value => value);
+  const payload = { idPicking: 'PK-1', zonaPicking: 'Norte', metodoPicking: 'Por zona', numeroPedido: 'PED-1', numeroCajas: 2, numeroTelefono: 'FALSO' };
+  await withApi(async request => {
+    assert.equal((await request('/register', 'almacenista', 'POST', payload)).status, 409);
+    phone = { _id: assignmentId, numeroTelefono: '04141234567' };
+    const response = await request('/register', 'almacenista', 'POST', payload);
+    assert.equal(response.status, 201);
+    const result = await response.json();
+    assert.equal(result.pickingReport.numeroTelefono, phone.numeroTelefono);
+    assert.equal(result.pickingReport.phoneAssignmentId, assignmentId);
+    assert.equal(result.pickingReport.responsableId, 'PICKER');
+  });
+});
+
+test('Indices unicos impiden dos custodias activas por equipo o persona', () => {
+  const indexes = Phone.schema.indexes().filter(([, options]) => options.unique);
+  assert.equal(indexes.length, 2);
+  assert.ok(indexes.every(([, options]) => options.partialFilterExpression.active === true));
+});
+
+test('API registra devolucion, rechaza equipo ajeno y doble devolucion', async context => {
+  let owner = assignmentId;
+  let active = true;
+  context.mock.method(Phone, 'findById', () => ({ lean: async () => ({ _id: assignmentId, userId: owner }) }));
+  context.mock.method(Phone, 'findOneAndUpdate', async (_query, update) => {
+    if (!active) return null;
+    active = false;
+    assert.equal(update.$set.active, false);
+    assert.ok(update.$set.releasedAt instanceof Date);
+    assert.equal(update.$set.releasedBy, 'Picker');
+    return update.$set;
+  });
+  await withApi(async request => {
+    assert.equal((await request(`/phones/${assignmentId}/release`, 'almacenista', 'PATCH')).status, 403);
+    owner = pickerId;
+    assert.equal((await request(`/phones/${assignmentId}/release`, 'almacenista', 'PATCH')).status, 200);
+    assert.equal((await request(`/phones/${assignmentId}/release`, 'almacenista', 'PATCH')).status, 409);
+  });
+});
+
+test('API responde conflicto de asignacion sin duplicar custodia', async context => {
+  context.mock.method(User, 'findOne', () => ({ lean: async () => ({ _id: pickerId, username: 'Picker' }) }));
+  context.mock.method(Phone, 'init', async () => {});
+  context.mock.method(Phone, 'create', async () => { throw Object.assign(new Error('duplicate'), { code: 11000 }); });
+  await withApi(async request => {
+    assert.equal((await request('/phones', 'supervisor_picking', 'POST', { userId: pickerId, numeroTelefono: '0414-1234567' })).status, 409);
+  });
+});
+
+test('Supervisor busca literalmente y puede paginar todos los registros', async context => {
+  let capturedQuery;
+  let capturedSkip;
+  context.mock.method(PickingReport, 'find', query => {
+    capturedQuery = query;
+    return { sort: () => ({ skip: value => {
+      capturedSkip = value;
+      return { limit: () => ({ lean: async () => [{ _id: assignmentId }] }) };
+    } }) };
+  });
+  context.mock.method(PickingReport, 'countDocuments', async () => 75);
+  await withApi(async request => {
+    const response = await request('/reports?search=PK.*&page=2', 'supervisor_picking');
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).total, 75);
+    assert.equal(capturedSkip, 50);
+    assert.equal(capturedQuery.$or[0].idPicking.$regex, 'PK\\.\\*');
+    assert.equal((await request('/reports?from=invalid', 'supervisor_picking')).status, 400);
+  });
+});

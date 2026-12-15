@@ -1,6 +1,8 @@
 const mongoose = require('mongoose');
 const PickingReport = require('../models/pickingReport.model');
 const PickingErrorReport = require('../models/pickingErrorReport.model');
+const PickingPhoneAssignment = require('../models/pickingPhoneAssignment.model');
+const { validatePickingDetails } = require('../services/pickingPhone.service');
 
 const DAILY_PICKING_TARGET = Math.max(Number(process.env.PICKING_DAILY_TARGET || 25) || 25, 1);
 
@@ -64,6 +66,9 @@ async function createPickingReport(req, res) {
     const responsableId = resolveResponsibleId(req);
     const numeroPedido = normalizeOrderNumber(req.body?.numeroPedido);
     const numeroCajas = parsePositiveInteger(req.body?.numeroCajas);
+    const details = validatePickingDetails(req.body || {});
+    const phone = await PickingPhoneAssignment.findOne({ userId: req.user.id, active: true }).lean();
+    if (!phone) return res.status(409).json({ message: 'Necesitas un telefono asignado para registrar el picking.' });
 
     if (!responsableId || !numeroPedido || !numeroCajas) {
       return res.status(400).json({
@@ -82,6 +87,9 @@ async function createPickingReport(req, res) {
       responsableId,
       numeroPedido,
       numeroCajas,
+      ...details,
+      numeroTelefono: phone.numeroTelefono,
+      phoneAssignmentId: phone._id,
     });
 
     return res.status(201).json({
@@ -90,8 +98,8 @@ async function createPickingReport(req, res) {
     });
   } catch (error) {
     console.error('Error guardando picking:', error);
-    return res.status(500).json({
-      message: 'Error guardando el picking.',
+    return res.status(error.status || 500).json({
+      message: error.status ? error.message : 'Error guardando el picking.',
     });
   }
 }

@@ -174,6 +174,13 @@ router.post('/internal/cron/daily-check-reminder', requireCronKey, async (req, r
 
 router.use(authMiddleware);
 
+router.use('/picking-supervision', (req, res, next) => {
+  if (!['admin', 'almacenista', 'supervisor_picking'].includes(req.user?.role)) {
+    return res.status(403).json({ message: 'Acceso exclusivo de picking.' });
+  }
+  next();
+}, require('./pickingSupervision.routes'));
+
 router.use('/transport-kpis', require('./transport.routes'));
 router.use('/dispatch-companies', require('./dispatchCompany.routes'));
 router.post('/isola-invoices/import', requireAdminRole, isolaPdfUpload.single('pdf'), importIsolaInvoices);
@@ -251,7 +258,7 @@ router.delete('/internal/admin/vehicle-maintenance/:id', requireAdminRole, requi
 router.get('/picking', (req, res) => {
   res.sendFile(require('path').join(__dirname, '../public/picking.html'));
 });
-router.post('/picking-reports', createPickingReport);
+router.post('/picking-reports', requireWarehouseOrAdminRole, createPickingReport);
 router.get('/picking-reports/my-daily-summary', requireWarehouseOrAdminRole, getMyDailyPickingSummary);
 router.get('/picking-reports/:id', getPickingReportById);
 router.get('/internal/admin/picking-reports', requireAdminRole, requireAdminDeleteKey, listRecentPickingReports);
