@@ -58,7 +58,7 @@ test('No se registra picking sin telefono y se guarda el equipo asignado', async
   const payload = { idPicking: 'PK-1', zonaPicking: 'Norte', metodoPicking: 'Por zona', numeroPedido: 'PED-1', numeroCajas: 2, numeroTelefono: 'FALSO' };
   await withApi(async request => {
     assert.equal((await request('/register', 'almacenista', 'POST', payload)).status, 409);
-    phone = { _id: assignmentId, numeroTelefono: '04141234567' };
+    phone = { _id: assignmentId, numeroTelefono: '1' };
     const response = await request('/register', 'almacenista', 'POST', payload);
     assert.equal(response.status, 201);
     const result = await response.json();
@@ -99,7 +99,25 @@ test('API responde conflicto de asignacion sin duplicar custodia', async context
   context.mock.method(Phone, 'init', async () => {});
   context.mock.method(Phone, 'create', async () => { throw Object.assign(new Error('duplicate'), { code: 11000 }); });
   await withApi(async request => {
-    assert.equal((await request('/phones', 'supervisor_picking', 'POST', { userId: pickerId, numeroTelefono: '0414-1234567' })).status, 409);
+    assert.equal((await request('/phones', 'supervisor_picking', 'POST', { userId: pickerId, numeroTelefono: '1' })).status, 409);
+  });
+});
+
+test('Administrador y supervisor asignan equipos 1 a 5 y rechazan otros identificadores', async context => {
+  context.mock.method(User, 'findOne', () => ({ lean: async () => ({ _id: pickerId, username: 'Picker' }) }));
+  context.mock.method(Phone, 'init', async () => {});
+  context.mock.method(Phone, 'create', async value => value);
+  await withApi(async request => {
+    for (const numeroTelefono of ['1', '2', '3', '4', '5']) {
+      for (const role of ['admin', 'supervisor_picking']) {
+        const response = await request('/phones', role, 'POST', { userId: pickerId, numeroTelefono });
+        assert.equal(response.status, 201);
+        assert.equal((await response.json()).assignment.numeroTelefono, numeroTelefono);
+      }
+    }
+    for (const numeroTelefono of ['0', '6', '12', '01', '1.0', '04141234567', '']) {
+      assert.equal((await request('/phones', 'admin', 'POST', { userId: pickerId, numeroTelefono })).status, 400);
+    }
   });
 });
 

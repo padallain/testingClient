@@ -36,10 +36,9 @@ router.get('/phones', supervisor, handler(async (_req, res) => {
 }));
 
 router.post('/phones', supervisor, handler(async (req, res) => {
-  const rawPhone = String(req.body.numeroTelefono || '').trim();
-  const numeroTelefono = rawPhone.replace(/[\s()+.-]/g, '');
-  if (!/^\d{7,15}$/.test(numeroTelefono) || !mongoose.isValidObjectId(req.body.userId)) {
-    return res.status(400).json({ message: 'Indica un telefono de 7 a 15 digitos y el pickeador.' });
+  const numeroTelefono = String(req.body.numeroTelefono ?? '').trim();
+  if (!/^[1-5]$/.test(numeroTelefono) || !mongoose.isValidObjectId(req.body.userId)) {
+    return res.status(400).json({ message: 'Selecciona un equipo del 1 al 5 y el pickeador.' });
   }
   const picker = await User.findOne({ _id: req.body.userId, role: 'almacenista' }).lean();
   if (!picker) return res.status(404).json({ message: 'Pickeador no encontrado.' });
