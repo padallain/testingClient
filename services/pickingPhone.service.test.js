@@ -22,6 +22,14 @@ const PickingReport = require('../models/pickingReport.model');
 const User = require('../models/user.model');
 const router = require('../routes/pickingSupervision.routes');
 const { createPickingReport } = require('../controllers/picking.controllers');
+test('Por fecha esta disponible en el catalogo y se acepta al guardar picking', () => {
+  const { PICKING_METHODS } = require('./pickingPhone.service');
+  assert.ok(PICKING_METHODS.includes('Por fecha'));
+  const details = validatePickingDetails({ idPicking: 'PK-FECHA', zonaPicking: 'Norte', metodoPicking: 'Por fecha' });
+  const report = new PickingReport({ ...details, responsableId: 'PICKER', numeroPedido: 'PED-FECHA', numeroCajas: 1 });
+  assert.equal(report.validateSync(), undefined);
+  assert.equal(report.metodoPicking, 'Por fecha');
+});
 const pickerId = '507f1f77bcf86cd799439011';
 const assignmentId = '507f1f77bcf86cd799439012';
 
@@ -158,4 +166,20 @@ test('Usuarios Admin guarda y devuelve el rol supervisor de picking', async cont
   await approveUserByAdmin({ params: { userId: user._id }, body: { role: 'supervisor_picking', isApproved: true }, user: { id: 'admin', username: 'Admin' } }, response);
   assert.equal(status, 200);
   assert.equal(result.user.role, 'supervisor_picking');
+});
+
+test('Supervisor puede desasignar equipo de otro pickeador y queda registrado', async context => {
+  let releaseUpdate;
+  context.mock.method(Phone, 'findById', () => ({ lean: async () => ({ _id: assignmentId, userId: '507f1f77bcf86cd799439099', username: 'OtroPicker' }) }));
+  context.mock.method(Phone, 'findOneAndUpdate', async (_query, update) => {
+    releaseUpdate = update.$set;
+    return { _id: assignmentId, ...releaseUpdate };
+  });
+  await withApi(async request => {
+    const response = await request(`/phones/${assignmentId}/release`, 'supervisor_picking', 'PATCH');
+    assert.equal(response.status, 200);
+    assert.equal(releaseUpdate.active, false);
+    assert.ok(releaseUpdate.releasedAt instanceof Date);
+    assert.equal(releaseUpdate.releasedBy, 'Picker');
+  });
 });

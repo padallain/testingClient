@@ -7,7 +7,7 @@ const pickingReportSchema = new mongoose.Schema(
     numeroCajas: { type: Number, required: true, min: 1 },
     idPicking: { type: String, trim: true, index: true },
     zonaPicking: { type: String, trim: true, index: true },
-    metodoPicking: { type: String, enum: ['Por pedido', 'Por zona', 'Por lote', 'Por ola'] },
+    metodoPicking: { type: String, enum: ['Por pedido', 'Por zona', 'Por lote', 'Por ola', 'Por fecha'] },
     numeroTelefono: { type: String, trim: true },
     phoneAssignmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'PickingPhoneAssignment' },
     fechaHoraRegistro: { type: Date, default: Date.now, index: true },

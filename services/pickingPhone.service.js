@@ -1,4 +1,4 @@
-const PICKING_METHODS = ['Por pedido', 'Por zona', 'Por lote', 'Por ola'];
+const PICKING_METHODS = ['Por pedido', 'Por zona', 'Por lote', 'Por ola', 'Por fecha'];
 const SUPERVISOR_ROLE = 'supervisor_picking';
 
 function canSupervise(user) {
