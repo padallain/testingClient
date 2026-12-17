@@ -142,13 +142,68 @@ test('Supervisor busca literalmente y puede paginar todos los registros', async 
     } }) };
   });
   context.mock.method(PickingReport, 'countDocuments', async () => 75);
+  context.mock.method(PickingReport, 'aggregate', async () => [{ _id: 'Picker', total: 3, bien: 2, conNovedades: 1, pendientes: 0, faltantesAbiertos: 1 }]);
   await withApi(async request => {
     const response = await request('/reports?search=PK.*&page=2', 'supervisor_picking');
     assert.equal(response.status, 200);
-    assert.equal((await response.json()).total, 75);
+    const result = await response.json();
+    assert.equal(result.total, 75);
+    assert.deepEqual(result.performance[0], { _id: 'Picker', total: 3, bien: 2, conNovedades: 1, pendientes: 0, faltantesAbiertos: 1 });
     assert.equal(capturedSkip, 50);
     assert.equal(capturedQuery.$or[0].idPicking.$regex, 'PK\\.\\*');
     assert.equal((await request('/reports?from=invalid', 'supervisor_picking')).status, 400);
+  });
+});
+
+test('Supervisor evalua picking, registra faltantes y cierra su seguimiento', async context => {
+  const { normalizeEvaluation, normalizeMissingProduct } = require('./pickingEvaluation.service');
+  assert.throws(() => normalizeEvaluation({ estado: 'desconocido' }), { status: 400 });
+  assert.throws(() => normalizeMissingProduct({ producto: 'Arroz', cantidad: 0 }), { status: 400 });
+
+  const report = new PickingReport({
+    responsableId: 'PICKER', idPicking: 'PK-TRACK', zonaPicking: 'Norte', metodoPicking: 'Por fecha',
+  });
+  context.mock.method(PickingReport, 'findById', async () => report);
+  context.mock.method(PickingReport.prototype, 'save', async function saveReport() { return this; });
+
+  await withApi(async request => {
+    let response = await request(`/reports/${report._id}/evaluation`, 'supervisor_picking', 'PATCH', {
+      estado: 'bien', estadoPicking: 'ya_cargado', observacion: 'Zona ordenada',
+    });
+    assert.equal(response.status, 200);
+    assert.equal(report.evaluacion.estado, 'bien');
+    assert.equal(report.evaluacion.evaluadoPor, 'Picker');
+    assert.equal(report.estadoPicking, 'ya_cargado');
+    assert.equal(report.estadoPickingActualizadoPor, 'Picker');
+
+    response = await request(`/reports/${report._id}/missing-products`, 'supervisor_picking', 'POST', {
+      producto: 'Arroz', cantidad: 2, observacion: 'Faltaron unidades en ubicacion A3',
+    });
+    assert.equal(response.status, 201);
+    const missingProduct = report.productosFaltantes[0];
+    assert.equal(report.evaluacion.estado, 'con_novedades');
+    assert.equal(missingProduct.reportadoPor, 'Picker');
+
+    response = await request(`/reports/${report._id}/evaluation`, 'supervisor_picking', 'PATCH', { estado: 'bien', estadoPicking: 'parcialmente_cargado' });
+    assert.equal(response.status, 409);
+
+    response = await request(`/reports/${report._id}/missing-products/${missingProduct._id}`, 'supervisor_picking', 'PATCH', {
+      estadoSeguimiento: 'resuelto',
+    });
+    assert.equal(response.status, 200);
+    assert.equal(missingProduct.estadoSeguimiento, 'resuelto');
+    assert.equal(missingProduct.resueltoPor, 'Picker');
+
+    response = await request(`/reports/${report._id}/evaluation`, 'supervisor_picking', 'PATCH', { estado: 'bien', estadoPicking: 'sin_hacer' });
+    assert.equal(response.status, 200);
+    assert.equal(report.evaluacion.estado, 'bien');
+    assert.equal(report.estadoPicking, 'sin_hacer');
+    assert.equal(report.estadoPickingActualizadoPor, 'Picker');
+
+    response = await request(`/reports/${report._id}/missing-products`, 'almacenista', 'POST', {
+      producto: 'Harina', cantidad: 1,
+    });
+    assert.equal(response.status, 403);
   });
 });
 
