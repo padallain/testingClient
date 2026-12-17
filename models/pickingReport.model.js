@@ -3,8 +3,8 @@ const mongoose = require('mongoose');
 const pickingReportSchema = new mongoose.Schema(
   {
     responsableId: { type: String, required: true, trim: true, index: true },
-    numeroPedido: { type: String, required: true, trim: true, index: true },
-    numeroCajas: { type: Number, required: true, min: 1 },
+    numeroPedido: { type: String, default: undefined, trim: true, index: true },
+    numeroCajas: { type: Number, default: undefined, min: 1 },
     idPicking: { type: String, trim: true, index: true },
     zonaPicking: { type: String, trim: true, index: true },
     metodoPicking: { type: String, enum: ['Por pedido', 'Por zona', 'Por lote', 'Por ola', 'Por fecha'] },

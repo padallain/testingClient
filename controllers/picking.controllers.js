@@ -64,29 +64,25 @@ function parseDateRange(query = {}) {
 async function createPickingReport(req, res) {
   try {
     const responsableId = resolveResponsibleId(req);
-    const numeroPedido = normalizeOrderNumber(req.body?.numeroPedido);
-    const numeroCajas = parsePositiveInteger(req.body?.numeroCajas);
     const details = validatePickingDetails(req.body || {});
     const phone = await PickingPhoneAssignment.findOne({ userId: req.user.id, active: true }).lean();
     if (!phone) return res.status(409).json({ message: 'Necesitas un telefono asignado para registrar el picking.' });
 
-    if (!responsableId || !numeroPedido || !numeroCajas) {
+    if (!responsableId) {
       return res.status(400).json({
-        message: 'Se requiere una sesion valida del almacenista, numeroPedido y numeroCajas.',
+        message: 'Se requiere una sesion valida del almacenista.',
       });
     }
 
-    const existing = await PickingReport.findOne({ numeroPedido });
+    const existing = await PickingReport.findOne({ idPicking: details.idPicking });
     if (existing) {
       return res.status(409).json({
-        message: 'Ese numero de pedido ya fue registrado en picking.',
+        message: 'Ese ID de picking ya fue registrado.',
       });
     }
 
     const pickingReport = await PickingReport.create({
       responsableId,
-      numeroPedido,
-      numeroCajas,
       ...details,
       numeroTelefono: phone.numeroTelefono,
       phoneAssignmentId: phone._id,

@@ -63,7 +63,7 @@ test('No se registra picking sin telefono y se guarda el equipo asignado', async
   context.mock.method(Phone, 'findOne', () => ({ lean: async () => phone }));
   context.mock.method(PickingReport, 'findOne', async () => null);
   context.mock.method(PickingReport, 'create', async value => value);
-  const payload = { idPicking: 'PK-1', zonaPicking: 'Norte', metodoPicking: 'Por zona', numeroPedido: 'PED-1', numeroCajas: 2, numeroTelefono: 'FALSO' };
+  const payload = { idPicking: 'PK-1', zonaPicking: 'Norte', metodoPicking: 'Por zona', numeroTelefono: 'FALSO' };
   await withApi(async request => {
     assert.equal((await request('/register', 'almacenista', 'POST', payload)).status, 409);
     phone = { _id: assignmentId, numeroTelefono: '1' };
@@ -73,6 +73,8 @@ test('No se registra picking sin telefono y se guarda el equipo asignado', async
     assert.equal(result.pickingReport.numeroTelefono, phone.numeroTelefono);
     assert.equal(result.pickingReport.phoneAssignmentId, assignmentId);
     assert.equal(result.pickingReport.responsableId, 'PICKER');
+    assert.equal(result.pickingReport.numeroPedido, undefined);
+    assert.equal(result.pickingReport.numeroCajas, undefined);
   });
 });
 
@@ -182,4 +184,16 @@ test('Supervisor puede desasignar equipo de otro pickeador y queda registrado', 
     assert.ok(releaseUpdate.releasedAt instanceof Date);
     assert.equal(releaseUpdate.releasedBy, 'Picker');
   });
+});
+
+test('El modelo admite nuevos pickings sin numero de pedido ni cajas', () => {
+  const report = new PickingReport({
+    idPicking: 'PK-SIN-PEDIDO',
+    zonaPicking: 'Norte',
+    metodoPicking: 'Por fecha',
+    responsableId: 'PICKER',
+  });
+  assert.equal(report.validateSync(), undefined);
+  assert.equal(report.numeroPedido, undefined);
+  assert.equal(report.numeroCajas, undefined);
 });

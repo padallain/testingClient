@@ -64,7 +64,7 @@ router.get('/reports', supervisor, handler(async (req, res) => {
   const search = String(req.query.search || '').trim().slice(0, 100);
   if (search) {
     const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    query.$or = ['idPicking', 'zonaPicking', 'numeroPedido', 'responsableId', 'numeroTelefono', 'metodoPicking']
+    query.$or = ['idPicking', 'zonaPicking', 'responsableId', 'numeroTelefono', 'metodoPicking']
       .map(field => ({ [field]: { $regex: escaped, $options: 'i' } }));
   }
   if (req.query.from || req.query.to) {
