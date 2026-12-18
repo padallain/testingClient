@@ -4,7 +4,7 @@ const express = require("express");
 const session = require("express-session");
 const MongoStore = require("connect-mongo");
 const morgan = require("morgan");
-const cors = require("cors");
+const { createCorsMiddleware } = require("./services/corsMiddleware");
 const { connectToDatabase } = require("./db"); // Importa la función de conexión
 const startRoutes = require("./routes/start.routes");
 const { startDailyCheckReminderScheduler } = require("./services/dailyCheckReminderService");
@@ -77,18 +77,7 @@ console.log("[config] auth/session", {
 });
 
 // Aplica el middleware cors a todas las rutas
-app.use(cors({
-  origin: (origin, callback) => {
-    if (isAllowedOrigin(origin)) {
-      return callback(null, true);
-    }
-
-    console.warn(`[cors] blocked origin: ${origin}`);
-    return callback(new Error("Not allowed by CORS"));
-  },
-  credentials: true,
-  optionsSuccessStatus: 204,
-}));
+app.use(...createCorsMiddleware(isAllowedOrigin));
 
 app.use(morgan("dev"));
 
